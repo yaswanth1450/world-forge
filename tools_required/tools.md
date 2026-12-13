@@ -47,8 +47,8 @@
   Uvicorn                    Server that runs the FastAPI app
 
   websockets                 Streaming generated frames to the frontend
+Pydantic                   Request and response validation (JSON)
 
-  Pydantic                   Request and response validation (JSON)
   -----------------------------------------------------------------------
 
 ## 3. Evaluation and benchmarking libraries
@@ -67,6 +67,7 @@
   psutil            CPU and RAM monitoring
 
   pytest            Testing the Gymnasium environment and API
+  
   -----------------------------------------------------------------------
 
 ## 4. Technologies and concepts by phase
@@ -100,6 +101,7 @@
 
   7\. Integration and testing       FastAPI, REST API, JSON, WebSockets,
                                     Git and GitHub, pytest
+                                    
   -----------------------------------------------------------------------
 
 ## 5. Tools and platforms
@@ -112,4 +114,5 @@
   Jupyter Notebook      Experiments and quick plots
 
   Hugging Face Hub      Downloading small pretrained models for practice
+  
   -----------------------------------------------------------------------
