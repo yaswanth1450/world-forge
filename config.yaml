@@ -1,0 +1,23 @@
+project:
+  name: world-forge
+  seed: 42
+
+dataset:
+  name: vpt_contractor
+  source: yunncheng/gamewam-minecraft
+  folder: vpt_contractor/
+  raw_dir: data/raw/vpt
+  processed_dir: data/processed/vpt
+  subset_clips: null
+
+preprocessing:
+  resolution: null
+  context_length: null
+  target_fps: 20
+  turn_threshold: null
+
+vae:
+  model_id: null
+  latent_dir: data/processed/vpt/latents
+  batch_size: null
+  precision: null
