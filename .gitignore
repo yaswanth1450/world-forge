@@ -6,3 +6,11 @@ __pycache__/
 .pytest_cache/
 
 outputs/recon/
+
+# Training outputs and checkpoints
+outputs/dit/
+*.pt
+*.pth
+
+# Temporary DiT smoke-test outputs
+outputs/dit-smoke/

@@ -1,0 +1,150 @@
+{
+  "seed": 42,
+  "strategy": "deterministic random episode-level split",
+  "total_episodes": 22,
+  "counts": {
+    "train": 18,
+    "validation": 2,
+    "test": 2
+  },
+  "splits": {
+    "train": [
+      {
+        "id": "9xx__chunk-000__episode_000899",
+        "group": "9xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000899"
+      },
+      {
+        "id": "10xx__chunk-000__episode_000999",
+        "group": "10xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000999"
+      },
+      {
+        "id": "10xx__chunk-000__episode_000002",
+        "group": "10xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000002"
+      },
+      {
+        "id": "8xx__chunk-000__episode_000200",
+        "group": "8xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000200"
+      },
+      {
+        "id": "6xx__chunk-001__episode_001799",
+        "group": "6xx",
+        "chunk": "chunk-001",
+        "episode": "episode_001799"
+      },
+      {
+        "id": "7xx__chunk-000__episode_000399",
+        "group": "7xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000399"
+      },
+      {
+        "id": "8xx__chunk-000__episode_000399",
+        "group": "8xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000399"
+      },
+      {
+        "id": "9xx__chunk-000__episode_000300",
+        "group": "9xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000300"
+      },
+      {
+        "id": "6xx__chunk-000__episode_000000",
+        "group": "6xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000000"
+      },
+      {
+        "id": "7xx__chunk-000__episode_000599",
+        "group": "7xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000599"
+      },
+      {
+        "id": "9xx__chunk-000__episode_000000",
+        "group": "9xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000000"
+      },
+      {
+        "id": "8xx__chunk-000__episode_000000",
+        "group": "8xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000000"
+      },
+      {
+        "id": "7xx__chunk-000__episode_000000",
+        "group": "7xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000000"
+      },
+      {
+        "id": "10xx__chunk-000__episode_000001",
+        "group": "10xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000001"
+      },
+      {
+        "id": "7xx__chunk-000__episode_000200",
+        "group": "7xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000200"
+      },
+      {
+        "id": "10xx__chunk-000__episode_000667",
+        "group": "10xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000667"
+      },
+      {
+        "id": "8xx__chunk-000__episode_000599",
+        "group": "8xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000599"
+      },
+      {
+        "id": "6xx__chunk-000__episode_000600",
+        "group": "6xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000600"
+      }
+    ],
+    "validation": [
+      {
+        "id": "6xx__chunk-001__episode_001199",
+        "group": "6xx",
+        "chunk": "chunk-001",
+        "episode": "episode_001199"
+      },
+      {
+        "id": "10xx__chunk-000__episode_000000",
+        "group": "10xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000000"
+      }
+    ],
+    "test": [
+      {
+        "id": "10xx__chunk-000__episode_000334",
+        "group": "10xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000334"
+      },
+      {
+        "id": "9xx__chunk-000__episode_000599",
+        "group": "9xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000599"
+      }
+    ]
+  }
+}

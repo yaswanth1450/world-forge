@@ -1,164 +1,84 @@
-WorldForge: Latent Dataset Handoff Specification
+# WorldForge: Latent Dataset Handoff Specification
 
-1. Purpose
+## 1. Purpose
 
-This document defines the current latent-data interface produced by the WorldForge VAE pipeline.
+This document defines the latent-data interface produced by the WorldForge VPT pipeline. It describes implemented behavior separately from validations that remain pending.
 
-It provides the DiT integration team with information about:
+## 2. VAE configuration
 
-- The pretrained VAE checkpoint.
-- Latent tensor dimensions and representation.
-- Temporal encoding behavior.
-- Dataset sequence structure.
-- Action-conditioning inputs.
-- Known limitations and integration considerations.
+| Property | Current value |
+|---|---|
+| Model | Wan2.1-T2V-1.3B |
+| Checkpoint | Wan-AI/Wan2.1-T2V-1.3B-Diffusers |
+| Implementation | AutoencoderKLWan |
+| Latent channels | 16 |
+| Input resolution | 640 × 360 |
+| Latent resolution | 80 × 45 |
+| Spatial compression | 8× |
+| Input frame rate | approximately 20 FPS |
+| Latent representation | Raw Gaussian mean |
+| Input normalization | pixel / 127.5 - 1.0 |
 
-This document describes the currently implemented pipeline. It does not imply that action-conditioned generation has already been validated.
+Each saved latent file has shape `[16, 1, 45, 80]`. The encoder saves the Gaussian mean from the quantization convolution without Wan per-channel latent normalization.
 
-2. VAE Configuration
+## 3. Temporal convention
 
-Property| Current value
-Model| Wan2.1-T2V-1.3B
-Checkpoint| Wan-AI/Wan2.1-T2V-1.3B-Diffusers
-VAE implementation| AutoencoderKLWan
-Latent channels| 16
-Input resolution| 640 × 360
-Latent resolution| 80 × 45
-Spatial compression| 8×
-Input frame rate| 20 FPS
-Latent representation| Raw Gaussian mean
-Input normalization| pixel / 127.5 - 1.0
+The VAE processes one initial source frame individually, followed by groups of four:
 
-3. Latent Representation
+- latent 0: source frame 0;
+- latent 1: source frames 1–4;
+- latent 2: source frames 5–8;
+- following latents: subsequent groups of four.
 
-Each encoded latent frame has the shape:
+An incomplete final group is padded by repeating the last real frame. Metadata stores source frames, processed frames, and padding count.
 
-"[16, 1, 45, 80]"
+## 4. Action/latent transition convention
 
-The dimensions represent:
+The implemented convention is `frame[i] + action[i] -> frame[i+1]`. The final Parquet action row is excluded because it has no following source frame.
 
-- 16 latent channels.
-- 1 temporal latent position per saved file.
-- 45 latent height.
-- 80 latent width.
+Camera pitch/yaw deltas are summed per temporal group. Binary control dimensions are averaged to represent activation fraction. The latent sequence loader returns:
 
-The current encoder saves the Gaussian mean produced by the VAE's quantization convolution.
+| Tensor | Shape (batch=2, history=4) | Meaning |
+|---|---|---|
+| `history_latents` | `[2, 4, 16, 45, 80]` | Previous four latent frames |
+| `history_actions` | `[2, 3, 22]` | Actions between history latents |
+| `target_latent` | `[2, 16, 45, 80]` | Next latent target |
+| `target_action` | `[2, 22]` | Action associated with target transition |
 
-Important: These saved latents are raw Gaussian means. They are not normalized using the Wan pipeline's per-channel "latents_mean" and "latents_std".
+These are the loader's expected contract; validate them with the real-data DataLoader before model integration.
 
-The DiT integration must preserve this convention. Do not apply an additional inverse normalization when decoding these saved latents.
+## 5. Episode split
 
-4. Temporal Encoding Convention
+The selected manifest contains 22 composite IDs. Split generation uses seed 18 and counts 18 train, 2 validation, and 2 test. Existing encoded episodes are kept in known splits:
 
-The encoder processes:
+- `10xx__chunk-000__episode_000001`: train
+- `10xx__chunk-000__episode_000000`: validation
 
-- The first source frame individually.
-- Subsequent source frames in groups of four.
+Every episode must occur in exactly one split. The test split is excluded from training and validation.
 
-The resulting temporal mapping is:
+## 6. Measured benchmark
 
-- Latent 0 corresponds to source frame 0.
-- Latent 1 corresponds to source frames 1–4.
-- Latent 2 corresponds to source frames 5–8.
-- Each subsequent latent represents the next group of four source frames.
+One episode on an RTX 4050 (6,141 MiB total) encoded 1,134 source frames into 285 latent frames in 170.65 seconds. Output size was 31.35 MiB; peak PyTorch allocated memory was 2,138.52 MiB and peak reserved memory was 2,614 MiB. This one-episode measurement is not a guarantee of identical speed or memory on all videos.
 
-Five latent frames produce 17 decoded video frames.
+Raw data, Parquet files, and latent arrays remain local and Git-ignored. The per-episode 22-row status report must be generated after the local batch completes.
 
-The decoder maintains its causal feature cache across sequential latent frames.
+## 7. Known limitations
 
-5. Current Dataset Status
+- Optical-flow/action correlation checks showed weak-to-moderate correlations with inconsistent peak lags. The visual/action alignment report concluded alignment was not validated by that experiment.
+- Unit tests validate action aggregation and sequence shapes, not causal camera controllability.
+- A/D strafing and mouse-yaw camera rotation are separate action dimensions.
+- Pickup and obstacle-avoidance actions are not established as reliably labelled tasks.
+- VAE reconstruction does not establish action-conditioned prediction.
+- Long-horizon autoregressive consistency has not been evaluated.
 
-The current VPT dataset experiment contains:
+## 8. Handoff checks
 
-- 2 complete episodes.
-- 11,716 source frames.
-- 640 × 360 resolution.
-- 20 FPS.
-- 2,931 encoded latent frames.
-- 2,676 valid latent training sequences after filtering.
+Before real DiT training:
 
-Raw video and latent arrays are stored outside Git.
+1. Verify every selected latent directory and metadata record.
+2. Load train and validation splits separately.
+3. Build a DataLoader batch and verify shapes, dtypes, and finite values.
+4. Confirm action semantics against source Parquet rows.
+5. Keep test episodes untouched until final evaluation.
 
-6. Sequence Dataset Interface
-
-The current sequence loader produces the following tensors in a tested batch:
-
-Tensor| Shape| Description
-history_latents| "[2, 4, 16, 45, 80]"| Previous four latent frames
-history_actions| "[2, 3, 22]"| Historical action vectors
-target_latent| "[2, 16, 45, 80]"| Next latent-frame target
-target_action| "[2, 22]"| Action associated with the target transition
-
-The batch dimension is 2 in this example.
-
-The intended learning task is to predict the next latent representation conditioned on previous latent history and action information.
-
-7. Action Conditioning
-
-The current action representation contains 22 dimensions:
-
-- Camera pitch and yaw.
-- Forward and backward movement.
-- Left and right strafing.
-- Jump, sneak and sprint.
-- Attack, use and drop.
-- Inventory interaction.
-- Hotbar selection.
-
-The authoritative dimension mapping is maintained in:
-
-"docs/action-schema.md"
-
-Important distinction:
-
-- A/D correspond to left/right strafing.
-- Mouse yaw corresponds to camera left/right rotation.
-
-The action convention is:
-
-"frame[i] + action[i] -> frame[i+1]"
-
-8. Integration Considerations for DiT
-
-The DiT implementation should account for:
-
-1. Latent channel count: 16.
-2. Spatial dimensions: 45 × 80.
-3. Temporal history length: currently 4 latent frames.
-4. Action dimension: 22.
-5. Raw Gaussian-mean latent representation.
-6. Consistent latent normalization between training and inference.
-7. Correct temporal ordering of latent and action histories.
-
-Any normalization introduced for DiT training must be explicitly documented and consistently reversed before passing predicted latents to the VAE decoder.
-
-9. Known Limitations
-
-- The current dataset experiment contains only two episodes.
-- A train/validation split has not yet been established.
-- Visual alignment between camera-turn actions and resulting video motion is still under validation.
-- Explicit verified object-pickup and obstacle-avoidance labels are not currently available.
-- VAE reconstruction quality does not establish action-conditioned generation accuracy.
-- Long-horizon autoregressive consistency has not yet been evaluated.
-
-10. Current Validation Status
-
-The following checks have been completed:
-
-- VAE checkpoint loading and encoding.
-- Latent shape verification.
-- Sequence loader shape verification.
-- Five-clip reconstruction evaluation.
-- PSNR and SSIM calculation.
-- Visual inspection of original and reconstructed frames.
-- Automated test suite: 58 tests passed.
-
-The next integration milestone is to validate action-conditioned latent prediction and camera controllability.
-
----
-
-Document status: Initial engineering handoff specification.
-
-Last updated: 17 December 2026.
-
-Scope: Existing VAE and latent dataset pipeline only. No claims of completed DiT training or generation.
+No claim of successful real-data DiT training, DDIM sampling, 30+ frame consistency, or interactive generation is made.

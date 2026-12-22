@@ -2,97 +2,68 @@
 
 ## Objective
 
-Expand the existing VPT training dataset to provide the DiT training workstream
-with more action-conditioned video sequences while preserving episode-level
-separation and reproducibility.
+Expand the selected VPT Minecraft Contractor subset while preserving episode-level separation and reproducibility.
 
-## Verified Starting Point
+## Verified starting point
 
-- Two VPT episodes have been downloaded and VAE-encoded.
-- The selected VAE is Wan2.1-T2V-1.3B.
-- Saved latents are raw Gaussian means with 16 channels and spatial dimensions
-  45x80.
-- The existing reconstruction evaluation is documented in
-  [VAE reconstruction quality check](vae-reconstruction.md).
+- Manifest contains 22 selected VPT episodes.
+- Encoder uses Wan2.1-T2V-1.3B and stores raw Gaussian means.
+- Latents have 16 channels and spatial dimensions 45×80.
+- Source videos are 640×360 at approximately 20 FPS.
+- Split seed is 18: 18 train, 2 validation, 2 test.
+- Existing episode `10xx__chunk-000__episode_000001` is fixed to train.
+- Existing episode `10xx__chunk-000__episode_000000` is fixed to validation.
 
-These facts describe the current baseline; they do not establish that the
-dataset is sufficient for DiT training.
+## Measured single-episode benchmark
 
-## Planned Work
+RTX 4050 with 6,141 MiB reported memory:
 
-### 1. Dataset inventory
+| Metric | Measurement |
+|---|---:|
+| Episode | `6xx__chunk-001__episode_001799` |
+| Source frames | 1,134 |
+| Latent frames | 285 |
+| Wall time | 170.65 seconds |
+| Latent files | 285 |
+| Latent storage | 31.35 MiB |
+| Peak PyTorch allocated | 2,138.52 MiB |
+| Peak PyTorch reserved | 2,614 MiB |
+| Finite-value check | Passed |
 
-- Audit the `vpt_contractor` repository using Hugging Face repository metadata.
-- Identify episodes with both video (`.mp4`) and action annotations (`.parquet`).
-- Select 20 additional candidate episodes, distributed across different
-  folders rather than choosing consecutive episodes.
-- Record exact file sizes from repository metadata.
-- Check episode identifiers and paths to avoid ambiguous video/annotation
-  pairings.
+This is one measured episode. It does not guarantee identical performance for other videos. PyTorch memory statistics do not include all system GPU allocations. A rough linear estimate for the other 19 episodes was about 3 hours 41 minutes and 2.4 GiB; actual results must be measured.
 
-No additional episodes have been downloaded as part of this planning stage.
-
-### 2. Encoding benchmark and capacity estimate
-
-Before scaling up, measure the existing encoding pipeline using an already
-downloaded episode, subject to approval.
-
-Record:
-- Encoding wall-clock time per episode.
-- Peak GPU memory allocated and reserved.
-- Video storage per episode.
-- Encoded latent storage per episode.
-
-Use measured values to estimate the time and storage required for the
-additional episodes. Estimates must be distinguished from measured results.
-
-### 3. Episode-level data split
-
-Keep all frames from an episode in exactly one split. Never split individual
-frames from the same episode across training, validation, and test sets.
-
-Proposed configuration:
-- Seed: 42.
-- Target proportions: approximately 80% train, 10% validation, 10% test.
-- Split manifest: `splits.json`.
-
-The final episode count and split assignments must be confirmed after the
-inventory is complete. For 22 total episodes, a practical allocation is
-18 train, 2 validation, and 2 test.
-
-### 4. Data integrity checks
-
-Before training:
-- Confirm each selected episode has its expected video and annotation files.
-- Verify frame and action counts and timestamp consistency.
-- Check that split membership is mutually exclusive.
-- Record the dataset manifest and split seed.
-- Keep raw datasets and generated latent outputs out of Git.
-
-## Approval Gates
-
-Do not begin bulk downloading, encoding, or split generation until the
-following have been reviewed:
-
-1. Candidate episode list and exact repository file sizes.
-2. Encoding benchmark and GPU memory measurements.
-3. Estimated storage requirements against available disk capacity.
-4. Proposed episode-level split.
-
-## Status
+## Work status
 
 | Work item | Status |
 |---|---|
-| Initial two-episode baseline | Complete |
-| Repository metadata inventory | Pending |
-| Twenty additional episode candidates | Pending review |
-| Encoding benchmark | Pending approval |
-| Storage and runtime estimate | Pending measurements |
-| Episode-level split manifest | Proposed; not generated |
-| Bulk download and encoding | Not started |
+| VPT inventory and manifest | Complete |
+| Action conversion and temporal aggregation | Implemented; visual alignment inconclusive |
+| Reproducible 18/2/2 split | Implemented, seed 18 |
+| Two original latent episodes | Encoded |
+| One-episode benchmark | Complete |
+| Remaining 19 episode encoding | Pending local execution |
+| Full per-episode latent integrity report | Pending |
+| Latent sequence dataset | Implemented; full-real-data smoke test pending |
+| Real DiT training and quality evaluation | Not established |
+| DDIM and autoregressive rollout | Pending |
+| React/WebRTC playground | Pending |
 
-## Scope Boundaries
+## Integrity rules
 
-This plan does not change the VAE, DiT architecture, action schema, temporal
-alignment analysis, or dataset selection strategy. Other datasets remain
-outside this scale-up task.
+- Each composite episode ID belongs to exactly one split.
+- Never divide frames from one episode across splits.
+- Do not use test episodes during training or validation.
+- A completed latent directory is reusable only if its metadata source path matches the manifest and all latent files pass integrity checks.
+- Raw datasets, Parquet files, latents, checkpoints, reports, and temporary outputs stay outside Git.
+
+## Next steps
+
+1. Run the resumable batch encoder locally.
+2. Review the final 22-episode status table and resolve failures.
+3. Build train and validation datasets using the split file.
+4. Verify DataLoader tensor shapes, dtypes, finite values, and action semantics.
+5. Revisit camera/action visual alignment before claiming left/right controllability.
+
+## Scope boundaries
+
+Keep VPT Minecraft Contractor data as the primary dataset. Do not mix other datasets or incompatible action spaces into this pipeline. Pickup and obstacle-avoidance remain stretch goals.

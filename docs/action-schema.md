@@ -77,13 +77,32 @@ Exploratory sample validation:
 
 - Positive mouse dx correlates with positive yaw change.
 - Negative mouse dx correlates with negative yaw change.
-- Measured correlation between mouse dx and yaw delta: 0.7881.
+- The earlier unaligned comparison reported correlation 0.7804.
+- Comparing `mouse.dx[i]` with the corresponding yaw change from record `i` to record `i+1` gives correlation 1.0000.
 
 Therefore:
 - Positive dx corresponds to a rightward camera turn.
 - Negative dx corresponds to a leftward camera turn.
 
-## 5. Stateful conversion
+## 5. Temporal convention
+
+The sample is interpreted using the transition convention:
+
+`transition[i] = (frame[i], action[i], frame[i+1])`
+
+The action recorded at index `i` is the action that causes the transition from `frame[i]` to `frame[i+1]`.
+
+Ground-truth camera yaw change is calculated as:
+
+`dyaw[i] = unwrapped_yaw[i+1] - unwrapped_yaw[i]`
+
+Yaw is unwrapped before differencing so that angle wraparound does not create artificial large changes.
+
+In the exploratory sample, `mouse.dx[i]` and this corresponding `dyaw[i]` have Pearson correlation 1.0000.
+
+This establishes consistency between the recorded mouse input and recorded yaw change. It does not independently prove that the visible video motion is aligned.
+
+## 6. Stateful conversion
 
 The converter processes records chronologically using `VPTActionConverter`.
 
@@ -117,7 +136,7 @@ The converter detects changes in the zero-based `hotbar` field.
 
 A transition activates the corresponding one-based hotbar action for that record.
 
-## 6. Unsupported or unverified actions
+## 7. Unsupported or unverified actions
 
 The current 22-D vector does not represent:
 
@@ -130,7 +149,7 @@ Escape-key GUI handling from the reference converter is also not implemented in 
 
 These limitations must not be hidden by relabeling unrelated actions.
 
-## 7. Exploratory sample validation
+## 8. Exploratory sample validation
 
 | Metric | Result |
 |---|---:|
@@ -149,13 +168,14 @@ Validation completed successfully on the exploratory JSONL sample.
 
 Unit tests: 12 passed.
 
-## 8. Remaining validation
+## 9. Remaining validation
 
 The following work is not yet complete:
 
-- Verify frame/action alignment across the selected dataset episodes.
+- Verify visual frame/action alignment using independent video-motion measurements.
+- Compare camera yaw changes against optical flow and phase correlation.
+- Repeat semantic alignment checks on additional full episodes.
 - Verify the action mapping against the complete dataset schema.
-- Validate left/right camera movement using video evidence.
 - Inspect GUI and inventory transitions.
 - Establish clip-level train/validation splits.
 - Confirm dataset licensing and mentor approval.

@@ -12,8 +12,46 @@ import numpy as np
 import pyarrow.parquet as pq
 
 
-DEFAULT_ROOT = Path("data/raw/vpt/hf_mirror/vpt_contractor/10xx")
+DEFAULT_ROOT = Path("data/raw/vpt/hf_mirror/vpt_contractor")
 DEFAULT_OUTPUT = Path("data/processed/vpt/manifest.json")
+
+
+def discover_episodes(root: Path) -> list[tuple[str, str, Path, Path]]:
+    """Discover Parquet/video pairs under a dataset root or group root."""
+    if not root.is_dir():
+        raise FileNotFoundError(root)
+
+    candidates = sorted(root.glob("*/data/chunk-*/*.parquet"))
+    if not candidates:
+        candidates = sorted(root.glob("data/chunk-*/*.parquet"))
+
+    discovered = []
+    seen: set[tuple[str, str, str]] = set()
+
+    for parquet_path in candidates:
+        chunk = parquet_path.parent.name
+        group_root = parquet_path.parents[2]
+        group = group_root.name
+        episode = parquet_path.stem
+
+        key = (group, chunk, episode)
+        if key in seen:
+            raise ValueError(f"Duplicate episode identity: {key}")
+        seen.add(key)
+
+        video_path = (
+            group_root
+            / "videos"
+            / chunk
+            / "observation.images"
+            / f"{episode}.mp4"
+        )
+        discovered.append((group, chunk, parquet_path, video_path))
+
+    if not discovered:
+        raise FileNotFoundError(f"No Parquet episodes under {root}")
+
+    return discovered
 
 
 def validate_video(video_path: Path, expected_frames: int) -> int:
@@ -79,7 +117,7 @@ def load_episode(parquet_path: Path, video_path: Path) -> dict:
     if not np.isfinite(actions).all() or not np.isfinite(states).all():
         raise ValueError(f"Non-finite values in {parquet_path}")
     if not np.isfinite(timestamps).all():
-        raise ValueError(f"Non-finite timestamps in {parquet_path}")
+        raise ValueError(f"Non-finite timestamps: {parquet_path}")
     if not np.all(np.diff(timestamps) > 0):
         raise ValueError(f"Non-increasing timestamps: {parquet_path}")
     if len(np.unique(frame_indices)) != count:
@@ -98,38 +136,35 @@ def load_episode(parquet_path: Path, video_path: Path) -> dict:
         "actions": actions,
         "states": states,
         "validity": validity,
-        "timestamps": timestamps,
-        "frame_indices": frame_indices,
     }
 
 
 def build_episode_manifest(
     episode: dict,
     exclude_gui: bool,
+    group: str,
+    chunk: str,
 ) -> dict:
     actions = episode["actions"]
     states = episode["states"]
     validity = episode["validity"]
     count = episode["frame_count"]
+    name = episode["name"]
+    episode_id = f"{group}__{chunk}__{name}"
 
-    # Transition i means (frame[i], action[i], frame[i+1]).
     transition_count = count - 1
-
     endpoint_valid = (
         validity[:-1, :2].all(axis=1)
         & validity[1:, :2].all(axis=1)
     )
 
-    gui_known = validity[:, 5]
-    gui_closed = gui_known & (states[:, 5] == 0)
-
+    gui_closed = validity[:, 5] & (states[:, 5] == 0)
     if exclude_gui:
         gui_allowed = gui_closed[:-1] & gui_closed[1:]
     else:
         gui_allowed = np.ones(transition_count, dtype=bool)
 
     valid_transitions = endpoint_valid & gui_allowed
-
     idle = np.all(actions == 0, axis=1)
     action_counts = [
         int(np.count_nonzero(actions[:-1, dim]))
@@ -137,7 +172,10 @@ def build_episode_manifest(
     ]
 
     return {
-        "episode": episode["name"],
+        "id": episode_id,
+        "group": group,
+        "chunk": chunk,
+        "episode": name,
         "parquet": episode["parquet"],
         "video": episode["video"],
         "frame_count": count,
@@ -183,21 +221,23 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    parquet_files = sorted(args.root.glob("data/chunk-*/*.parquet"))
-    if not parquet_files:
-        raise FileNotFoundError(f"No Parquet episodes under {args.root}")
-
+    discovered = discover_episodes(args.root)
     episodes = []
-    for parquet_path in parquet_files:
-        video_path = (
-            args.root
-            / "videos"
-            / "chunk-000"
-            / "observation.images"
-            / f"{parquet_path.stem}.mp4"
+
+    for group, chunk, parquet_path, video_path in discovered:
+        loaded = load_episode(parquet_path, video_path)
+        episodes.append(
+            build_episode_manifest(
+                loaded,
+                args.exclude_gui,
+                group=group,
+                chunk=chunk,
+            )
         )
-        episode = load_episode(parquet_path, video_path)
-        episodes.append(build_episode_manifest(episode, args.exclude_gui))
+
+    ids = [item["id"] for item in episodes]
+    if len(ids) != len(set(ids)):
+        raise ValueError("Manifest contains duplicate composite episode IDs")
 
     report = {
         "dataset": "VPT Minecraft Contractor",
@@ -219,7 +259,6 @@ def main() -> None:
         "limitations": [
             "Action dimensions are not semantically verified by Parquet metadata.",
             "Visual action-to-motion alignment remains unvalidated.",
-            "Two episodes are insufficient for a reliable three-way split.",
             "Dataset mentor approval is still pending.",
             "Pickup and obstacle avoidance are not represented as verified labels.",
         ],
@@ -230,12 +269,11 @@ def main() -> None:
 
     print(f"Manifest saved: {args.output}")
     print(f"Episodes: {len(episodes)}")
-    for episode in episodes:
+    for item in episodes:
         print(
-            f"{episode['episode']}: "
-            f"{episode['decoded_video_frames']} video frames; "
-            f"{episode['valid_transition_count']}/"
-            f"{episode['transition_count']} valid transitions"
+            f"{item['id']}: {item['decoded_video_frames']} video frames; "
+            f"{item['valid_transition_count']}/"
+            f"{item['transition_count']} valid transitions"
         )
 
 

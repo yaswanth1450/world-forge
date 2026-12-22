@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,11 @@ import torch
 from torch.utils.data import Dataset
 
 from worldforge.action_alignment import aggregate_actions
-from worldforge.latent_index import LatentEpisode, load_latent_index
+from worldforge.latent_index import (
+    LatentEpisode,
+    load_latent_index,
+    manifest_episode_id,
+)
 
 
 class LatentSequenceDataset(Dataset):
@@ -25,38 +30,54 @@ class LatentSequenceDataset(Dataset):
         exclude_gui: bool = True,
         episode_names: list[str] | None = None,
     ) -> None:
-        if isinstance(history_length, bool) or history_length < 1:
+        if isinstance(history_length, bool) or not isinstance(
+            history_length, int
+        ) or history_length < 1:
             raise ValueError("history_length must be >= 1")
 
         self.history_length = history_length
         self.episodes: list[dict[str, Any]] = []
         self.samples: list[tuple[int, int]] = []
 
-        indexed = load_latent_index(manifest_path, latent_root)
         selected = set(episode_names) if episode_names is not None else None
-
+        indexed = load_latent_index(
+            manifest_path, latent_root, episode_ids=selected
+        )
         if selected is not None and not selected:
             raise ValueError("episode_names must not be empty")
 
         manifest_file = Path(manifest_path)
-        import json
-
         manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+
         manifest_items = {
-            item["episode"]: item for item in manifest["episodes"]
+            manifest_episode_id(item): item
+            for item in manifest["episodes"]
         }
 
-        available = {episode.name for episode in indexed}
+        available_ids = {episode.episode_id for episode in indexed}
+        available_names = {episode.name for episode in indexed}
+
         if selected is not None:
-            missing = selected - available
-            if missing:
-                raise ValueError(f"Unknown episode names: {sorted(missing)}")
+            # Accept both globally unique composite IDs and legacy names.
+            unknown = selected - available_ids - available_names
+            if unknown:
+                raise ValueError(f"Unknown episode names/IDs: {sorted(unknown)}")
+
+            # A bare name is only safe when it identifies exactly one episode.
+            for name in selected & available_names:
+                matches = [ep for ep in indexed if ep.name == name]
+                if len(matches) > 1 and name not in available_ids:
+                    raise ValueError(
+                        f"Ambiguous episode name {name!r}; use a composite ID"
+                    )
 
         for episode in indexed:
-            if selected is not None and episode.name not in selected:
+            if selected is not None and not (
+                episode.episode_id in selected or episode.name in selected
+            ):
                 continue
 
-            item = manifest_items[episode.name]
+            item = manifest_items[episode.episode_id]
             parquet_path = Path(item["parquet"])
             if not parquet_path.is_file():
                 raise FileNotFoundError(parquet_path)
@@ -70,25 +91,33 @@ class LatentSequenceDataset(Dataset):
                 "observation.state_field_valid",
             ):
                 if column not in data:
-                    raise ValueError(f"Missing {column} in {episode.name}")
+                    raise ValueError(
+                        f"Missing {column} in {episode.episode_id}"
+                    )
 
             actions = np.asarray(data["action"], dtype=np.float32)
-            states = np.asarray(data["observation.state"], dtype=np.float32)
+            states = np.asarray(
+                data["observation.state"], dtype=np.float32
+            )
             validity = np.asarray(
                 data["observation.state_field_valid"], dtype=bool
             )
 
             count = episode.source_frames
             if actions.shape != (count, 22):
-                raise ValueError(f"Invalid action shape in {episode.name}")
+                raise ValueError(
+                    f"Invalid action shape in {episode.episode_id}"
+                )
             if states.shape != (count, 6) or validity.shape != (count, 6):
-                raise ValueError(f"Invalid state shape in {episode.name}")
+                raise ValueError(
+                    f"Invalid state shape in {episode.episode_id}"
+                )
 
             if not np.isfinite(actions).all() or not np.isfinite(states).all():
-                raise ValueError(f"Non-finite actions/states in {episode.name}")
+                raise ValueError(
+                    f"Non-finite actions/states in {episode.episode_id}"
+                )
 
-            # Each latent transition aggregates up to four real frame
-            # transitions. The extra final Parquet action is not used.
             latent_actions = aggregate_actions(
                 actions,
                 source_frames=count,
@@ -111,7 +140,8 @@ class LatentSequenceDataset(Dataset):
 
             if len(group_valid) != episode.latent_frames - 1:
                 raise ValueError(
-                    f"Latent/action transition count mismatch in {episode.name}"
+                    f"Latent/action transition count mismatch "
+                    f"in {episode.episode_id}"
                 )
 
             episode_index = len(self.episodes)
@@ -121,13 +151,10 @@ class LatentSequenceDataset(Dataset):
                 "valid": group_valid,
             })
 
-            # A sample predicts latent[target_index] from its preceding
-            # history_length latent frames.
-            for target_index in range(history_length, episode.latent_frames):
+            for target_index in range(
+                history_length, episode.latent_frames
+            ):
                 start_index = target_index - history_length
-
-                # All transitions from the first history latent through
-                # the target latent must be valid.
                 if all(group_valid[start_index:target_index]):
                     self.samples.append((episode_index, target_index))
 
@@ -139,7 +166,11 @@ class LatentSequenceDataset(Dataset):
     def __len__(self) -> int:
         return len(self.samples)
 
-    def _load_latent(self, episode: LatentEpisode, index: int) -> torch.Tensor:
+    def _load_latent(
+        self,
+        episode: LatentEpisode,
+        index: int,
+    ) -> torch.Tensor:
         path = episode.latent_files[index]
         array = np.load(path, allow_pickle=False)
 
@@ -154,12 +185,13 @@ class LatentSequenceDataset(Dataset):
                 f"Invalid latent shape in {path}: "
                 f"{array.shape}, expected {expected}"
             )
-        if array.dtype != np.float16 and array.dtype != np.float32:
-            raise ValueError(f"Unsupported latent dtype in {path}: {array.dtype}")
+        if array.dtype not in (np.float16, np.float32):
+            raise ValueError(
+                f"Unsupported latent dtype in {path}: {array.dtype}"
+            )
         if not np.isfinite(array).all():
             raise ValueError(f"Non-finite latent values in {path}")
 
-        # Remove the singleton temporal dimension.
         return torch.from_numpy(array[:, 0].copy())
 
     def __getitem__(self, index: int) -> dict[str, torch.Tensor]:

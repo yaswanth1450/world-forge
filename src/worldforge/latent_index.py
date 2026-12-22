@@ -11,6 +11,7 @@ from pathlib import Path
 @dataclass(frozen=True)
 class LatentEpisode:
     name: str
+    episode_id: str
     latent_dir: Path
     latent_files: tuple[Path, ...]
     source_frames: int
@@ -28,15 +29,38 @@ class LatentEpisode:
         return self.source_frames - 1
 
 
+def manifest_episode_id(item: dict) -> str:
+    """Return a globally unique ID when group/chunk metadata is available."""
+    name = item.get("episode")
+    if not isinstance(name, str) or not name:
+        raise ValueError("Manifest episode has an invalid name")
+
+    explicit_id = item.get("id")
+    if explicit_id is not None:
+        if not isinstance(explicit_id, str) or not explicit_id:
+            raise ValueError(f"Invalid episode id for {name}")
+        return explicit_id
+
+    group = item.get("group")
+    chunk = item.get("chunk")
+
+    if group is not None or chunk is not None:
+        if not isinstance(group, str) or not group:
+            raise ValueError(f"Invalid group for {name}")
+        if not isinstance(chunk, str) or not chunk:
+            raise ValueError(f"Invalid chunk for {name}")
+        return f"{group}__{chunk}__{name}"
+
+    # Legacy manifests used globally unique episode names.
+    return name
+
+
 def load_latent_index(
     manifest_path: str | Path,
     latent_root: str | Path | None = None,
+    episode_ids: set[str] | None = None,
 ) -> list[LatentEpisode]:
-    """Load and validate latent files against a VPT episode manifest.
-
-    The initial latent represents source frame zero. Every subsequent
-    latent represents one temporal group after that initial frame.
-    """
+    """Load and validate latent files, optionally for selected episode IDs."""
     manifest_path = Path(manifest_path)
     if not manifest_path.is_file():
         raise FileNotFoundError(manifest_path)
@@ -63,11 +87,16 @@ def load_latent_index(
             raise ValueError("Each manifest episode must be an object")
 
         name = item.get("episode")
-        if not isinstance(name, str) or not name:
-            raise ValueError("Manifest episode has an invalid name")
-        if name in seen:
-            raise ValueError(f"Duplicate episode: {name}")
-        seen.add(name)
+        episode_id = manifest_episode_id(item)
+
+        if episode_ids is not None and (
+            episode_id not in episode_ids and name not in episode_ids
+        ):
+            continue
+
+        if episode_id in seen:
+            raise ValueError(f"Duplicate episode ID: {episode_id}")
+        seen.add(episode_id)
 
         source_frames = item.get("frame_count")
         if (
@@ -75,17 +104,48 @@ def load_latent_index(
             or not isinstance(source_frames, int)
             or source_frames < 2
         ):
-            raise ValueError(f"Invalid frame_count for {name}")
+            raise ValueError(f"Invalid frame_count for {episode_id}")
 
-        episode_dir = root / name
+        # Prefer the composite directory. Legacy entries without group/chunk
+        # metadata continue to resolve to their original directory.
+        episode_dir = root / episode_id
         metadata_path = episode_dir / "metadata.json"
+
+        # Support legacy bare-name directories only when their recorded
+        # source video matches this exact manifest episode.
+        if not metadata_path.is_file():
+            legacy_dir = root / name
+            legacy_metadata = legacy_dir / "metadata.json"
+
+            if legacy_metadata.is_file():
+                try:
+                    legacy_info = json.loads(
+                        legacy_metadata.read_text(encoding="utf-8")
+                    )
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    raise ValueError(
+                        f"Invalid metadata for legacy episode {name}"
+                    ) from exc
+
+                source_video = legacy_info.get("source_video", "")
+                expected_suffix = (
+                    f"/{item.get('group')}/videos/{item.get('chunk')}/"
+                    f"observation.images/{name}.mp4"
+                )
+
+                if isinstance(source_video, str) and source_video.endswith(
+                    expected_suffix
+                ):
+                    episode_dir = legacy_dir
+                    metadata_path = legacy_metadata
+
         if not metadata_path.is_file():
             raise FileNotFoundError(metadata_path)
 
         try:
             metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            raise ValueError(f"Invalid metadata for {name}") from exc
+            raise ValueError(f"Invalid metadata for {episode_id}") from exc
 
         group_size = metadata.get("temporal_group_size")
         if (
@@ -93,7 +153,7 @@ def load_latent_index(
             or not isinstance(group_size, int)
             or group_size < 1
         ):
-            raise ValueError(f"Invalid temporal_group_size for {name}")
+            raise ValueError(f"Invalid temporal_group_size for {episode_id}")
 
         expected_latents = 1 + math.ceil(
             (source_frames - 1) / group_size
@@ -110,7 +170,7 @@ def load_latent_index(
         for key, expected in checks.items():
             if metadata.get(key) != expected:
                 raise ValueError(
-                    f"{name}: metadata {key}={metadata.get(key)!r}, "
+                    f"{episode_id}: metadata {key}={metadata.get(key)!r}, "
                     f"expected {expected}"
                 )
 
@@ -124,8 +184,12 @@ def load_latent_index(
             ("latent_height", height),
             ("latent_width", width),
         ):
-            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-                raise ValueError(f"{name}: invalid {key}")
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value < 1
+            ):
+                raise ValueError(f"{episode_id}: invalid {key}")
 
         if (
             isinstance(fps, bool)
@@ -133,7 +197,7 @@ def load_latent_index(
             or not math.isfinite(fps)
             or fps <= 0
         ):
-            raise ValueError(f"{name}: invalid source_fps")
+            raise ValueError(f"{episode_id}: invalid source_fps")
 
         files = tuple(
             episode_dir / f"latent_{index:06d}.npy"
@@ -143,20 +207,21 @@ def load_latent_index(
         missing = [path for path in files if not path.is_file()]
         if missing:
             raise FileNotFoundError(
-                f"{name}: missing {len(missing)} latent files; "
+                f"{episode_id}: missing {len(missing)} latent files; "
                 f"first missing: {missing[0]}"
             )
 
         actual_files = sorted(episode_dir.glob("latent_*.npy"))
         if len(actual_files) != expected_latents:
             raise ValueError(
-                f"{name}: found {len(actual_files)} latent files, "
+                f"{episode_id}: found {len(actual_files)} latent files, "
                 f"expected {expected_latents}"
             )
 
         result.append(
             LatentEpisode(
                 name=name,
+                episode_id=episode_id,
                 latent_dir=episode_dir,
                 latent_files=files,
                 source_frames=source_frames,
