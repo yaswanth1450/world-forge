@@ -1,4 +1,4 @@
-"""Two-method visual/action alignment analysis for VPT clips."""
+"""CPU visual/action alignment diagnostics using optical flow and phase correlation."""
 
 from __future__ import annotations
 
@@ -16,9 +16,9 @@ def _gray(frame: np.ndarray) -> np.ndarray:
 
 
 def _analysis_roi(gray: np.ndarray) -> np.ndarray:
-    """Central scene region; exclude top and bottom HUD bands."""
+    """Use the central scene band and exclude the bottom HUD region."""
     height, width = gray.shape
-    y0, y1 = int(height * 0.15), int(height * 0.82)
+    y0, y1 = int(height * 0.10), int(height * 0.82)
     x0, x1 = int(width * 0.10), int(width * 0.90)
     if y1 <= y0 or x1 <= x0:
         raise ValueError("Frame is too small for the analysis ROI")
@@ -27,14 +27,14 @@ def _analysis_roi(gray: np.ndarray) -> np.ndarray:
 
 def compute_image_shifts(
     video_path: Path,
-    settings: dict[str, Any],
+    settings: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return Farneback median x-flow and phase-correlation x-shift.
+    """Return Farneback median horizontal flow and phase correlation shift.
 
-    Each output index i describes the image transition
-    frame[i] -> frame[i+1]. Positive means visible scene content
-    moved right in image coordinates.
+    Index i represents frame[i] -> frame[i+1].
+    Positive values mean visible scene content moved right.
     """
+    settings = settings or {}
     downscale = float(settings.get("downscale", 0.5))
     if not 0 < downscale <= 1:
         raise ValueError("downscale must be in (0, 1]")
@@ -45,29 +45,27 @@ def compute_image_shifts(
 
     farneback_values: list[float] = []
     phase_values: list[float] = []
+
+    def prepare(frame: np.ndarray) -> np.ndarray:
+        gray = _gray(frame)
+        if downscale != 1:
+            gray = cv2.resize(
+                gray, None, fx=downscale, fy=downscale,
+                interpolation=cv2.INTER_AREA,
+            )
+        return _analysis_roi(gray)
+
     try:
         ok, first = cap.read()
         if not ok:
             raise RuntimeError(f"No decodable frames: {video_path}")
-        previous = _gray(first)
-        if downscale != 1:
-            previous = cv2.resize(
-                previous, None, fx=downscale, fy=downscale,
-                interpolation=cv2.INTER_AREA,
-            )
-        previous = _analysis_roi(previous)
+        previous = prepare(first)
 
         while True:
             ok, frame = cap.read()
             if not ok:
                 break
-            current = _gray(frame)
-            if downscale != 1:
-                current = cv2.resize(
-                    current, None, fx=downscale, fy=downscale,
-                    interpolation=cv2.INTER_AREA,
-                )
-            current = _analysis_roi(current)
+            current = prepare(frame)
             if current.shape != previous.shape:
                 raise ValueError("Video dimensions changed during decoding")
 
@@ -83,7 +81,6 @@ def compute_image_shifts(
             )
             farneback_values.append(float(np.median(flow[..., 0])))
 
-            # phaseCorrelate returns the translation of src1 to src2.
             a = np.float32(previous)
             b = np.float32(current)
             window = cv2.createHanningWindow(
@@ -114,13 +111,12 @@ def compare_lags(
     gui_open: np.ndarray,
     farneback: np.ndarray,
     phase: np.ndarray,
-    threshold: float,
-    max_lag: int = 5,
+    max_lag: int = 6,
 ) -> list[dict[str, Any]]:
-    """Compare action[i] with image transition[i+lag].
+    """Compare yaw[i] with image shift[i + lag], excluding GUI-open actions.
 
-    Strong-turn and GUI filtering are applied to action index i.
-    Sign percentages exclude pairs where either value is exactly zero.
+    Pearson r uses all eligible pairs. Sign agreement excludes exact-zero
+    action or image-shift pairs.
     """
     actions = np.asarray(actions, dtype=np.float64)
     gui_open = np.asarray(gui_open, dtype=bool)
@@ -129,19 +125,21 @@ def compare_lags(
 
     if actions.ndim != 1 or gui_open.shape != actions.shape:
         raise ValueError("actions and gui_open must be matching 1-D arrays")
-    if threshold <= 0 or max_lag < 0:
-        raise ValueError("threshold must be positive and max_lag nonnegative")
+    if max_lag < 0:
+        raise ValueError("max_lag must be nonnegative")
     if not all(np.all(np.isfinite(a)) for a in (actions, farneback, phase)):
         raise ValueError("Input arrays must contain only finite values")
 
     action_indices = np.arange(actions.size)
-    strong = (np.abs(actions) > threshold) & ~gui_open
+    eligible = ~gui_open
     rows: list[dict[str, Any]] = []
 
     for lag in range(-max_lag, max_lag + 1):
         image_indices = action_indices + lag
         valid = (
-            strong
+            eligible
+            & (action_indices < farneback.size)
+            & (action_indices < phase.size)
             & (image_indices >= 0)
             & (image_indices < farneback.size)
             & (image_indices < phase.size)
@@ -152,8 +150,9 @@ def compare_lags(
 
         row: dict[str, Any] = {
             "lag": lag,
-            "strong_gui_closed_steps": int(ai.size),
+            "gui_closed_steps": int(ai.size),
         }
+
         for name, shifts in (
             ("farneback", farneback),
             ("phase", phase),
@@ -172,11 +171,12 @@ def compare_lags(
                 if np.any(nonzero) else float("nan")
             )
         rows.append(row)
+
     return rows
 
 
 def peak_lag(rows: list[dict[str, Any]], method: str) -> int | None:
-    """Lag with maximum absolute Pearson r; first lag wins exact ties."""
+    """Return lag with maximum absolute Pearson r; first lag wins ties."""
     key = f"{method}_pearson_r"
     valid = [row for row in rows if np.isfinite(row[key])]
     if not valid:

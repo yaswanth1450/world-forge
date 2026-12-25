@@ -1,184 +1,69 @@
-# VPT visual/action alignment check
+# VPT Visual/Action Alignment Diagnostic
 
-## 1. Scope and execution
+## Protocol
 
-One fixed analysis pass was completed for:
+- CPU-only diagnostic; no GPU, training, or VAE execution.
+- Six episodes: two validation and four train episodes from distinct groups.
+- Transition `i`: `(frame[i], action[i], frame[i+1])`.
+- Yaw signal: Parquet action dimension 1 (empirically identified; metadata is generic).
+- GUI-open filter: `observation.state[5] > 0.5`; GUI-open actions excluded.
+- Lag definition: action `i` compared with image transition `i + L`, `L = -6 ... +6`.
+- Pearson uses all eligible GUI-closed pairs; sign percentage excludes exact-zero pairs.
+- Image estimators: Farneback median horizontal flow and phase correlation.
+- ROI: x=10%-90%, y=10%-82%; bottom HUD excluded.
+- Positive image shift means scene content moves right in image coordinates.
+- No action threshold, lag tuning, or threshold-based pass/fail.
 
-- Original sample: `data/raw/vpt/sample.mp4` + `sample.jsonl`
-- VPT contractor episode `000000`
-- VPT contractor episode `000001`
+Full 156-row measurement export: [`alignment-lag-sweep.csv`](alignment-lag-sweep.csv).
 
-All four synthetic/unit tests passed:
+## Episode selection and frame alignment
 
-```text
-4 passed in 0.18s
-```
+| Split | Composite episode ID | Action rows | GUI-open rows | Decoded transitions |
+|---|---|---:|---:|---:|
+| Validation | `10xx__chunk-000__episode_000000` | 5793 | 176 | 5792 |
+| Validation | `8xx__chunk-000__episode_000399` | 5152 | 867 | 5151 |
+| Train | `10xx__chunk-000__episode_000001` | 5923 | 636 | 5922 |
+| Train | `6xx__chunk-000__episode_000000` | 953 | 277 | 952 |
+| Train | `7xx__chunk-000__episode_000000` | 5687 | 1495 | 5686 |
+| Train | `9xx__chunk-000__episode_000000` | 5746 | 686 | 5745 |
 
-The three-clip analysis completed successfully.
+Every video decoded to exactly one fewer transition than its Parquet action rows. The final action row has no following frame and is excluded from valid transition pairing.
 
-## 2. Methods and fixed settings
+## Peak summary
 
-Two image-shift estimators were compared:
+Peak is the lag with maximum absolute Pearson correlation. The adjacent-lag margin is `|r_peak| - max(|r_left|, |r_right|)`; larger positive values indicate a more distinct peak. It is descriptive, not a significance test.
 
-1. Farneback dense optical flow: median horizontal component.
-2. `cv2.phaseCorrelate`: horizontal translation between consecutive grayscale ROIs.
+| Episode | Method | Peak lag | r at peak | Same-sign % | Nonzero pairs | Adjacent-lag margin |
+|---|---|---:|---:|---:|---:|---:|
+| `10xx__chunk-000__episode_000000` | farneback | +1 | -0.2227 | 25.3607 | 1802 | 0.0088 |
+| `10xx__chunk-000__episode_000000` | phase | +0 | -0.1379 | 35.7936 | 1802 | 0.0001 |
+| `8xx__chunk-000__episode_000399` | farneback | +1 | -0.1471 | 24.9135 | 2890 | 0.0004 |
+| `8xx__chunk-000__episode_000399` | phase | +0 | -0.1835 | 36.7474 | 2890 | 0.0197 |
+| `10xx__chunk-000__episode_000001` | farneback | +0 | -0.2564 | 21.5612 | 2908 | 0.0081 |
+| `10xx__chunk-000__episode_000001` | phase | +1 | -0.2237 | 37.9464 | 2912 | 0.0083 |
+| `6xx__chunk-000__episode_000000` | farneback | -1 | -0.3919 | 22.9508 | 305 | 0.0038 |
+| `6xx__chunk-000__episode_000000` | phase | +0 | -0.7146 | 12.1311 | 305 | 0.1070 |
+| `7xx__chunk-000__episode_000000` | farneback | +0 | -0.3654 | 24.7495 | 2695 | 0.0549 |
+| `7xx__chunk-000__episode_000000` | phase | +0 | -0.3129 | 32.2078 | 2695 | 0.0630 |
+| `9xx__chunk-000__episode_000000` | farneback | +0 | -0.3946 | 15.8373 | 2974 | 0.0376 |
+| `9xx__chunk-000__episode_000000` | phase | +1 | 0.0417 | 27.4807 | 2973 | 0.0136 |
 
-Both use the central ROI:
-- x: 10%-90% of image width
-- y: 15%-82% of image height
+Farneback peak lags: +1, +1, +0, -1, +0, +0. Same lag across all six episodes: no.
 
-This excludes top and bottom HUD bands but does not guarantee removal of all HUD elements.
+Phase peak lags: +0, +0, +1, +0, +0, +1. Same lag across all six episodes: no.
 
-Fixed Farneback settings:
-- downscale: 0.5
-- pyramid scale: 0.5
-- levels: 3
-- window size: 15
-- iterations: 3
-- polynomial neighborhood: 5
-- polynomial sigma: 1.2
-- flags: 0
+## Sign convention and interpretation
 
-## 3. Pairing, actions, and filtering
+At lag zero, Farneback has a negative Pearson correlation in all six episodes. Phase correlation is negative in five episodes; the 9xx episode is a small positive exception (`r=0.0281`). Same-sign percentages at lag zero are below 50% for both methods in every episode. This predominantly inverse relationship is consistent with the physical sign convention: **a rightward camera turn moves visible scene content left**. The small 9xx phase result is weak and should not be treated as evidence of a reversed convention.
 
-Transition `i` is:
+The peak-lag criterion is not fully satisfied: Farneback peak lags are `+1, +1, 0, -1, 0, 0`; phase peak lags are `0, 0, +1, 0, 0, +1`. Thus neither estimator has one common peak lag across all six episodes. Peak distinctness also varies: several peaks have small margins over a neighbouring lag, so their exact lag should not be overinterpreted.
 
-`(frame[i], action[i], frame[i+1])`
+**Conclusion:** the sign convention is predominantly consistent with rightward camera rotation producing leftward scene motion, but temporal alignment is not uniformly established across episodes. Peak-lag agreement is incomplete, and some peaks are shallow. Treat the action/visual timing as approximate rather than validated to one fixed lag. This is an empirical diagnostic, not causal proof.
 
-For lag `L`, action `i` is compared with image transition `i + L`.
-The lag sweep is fixed at `L = -5, ..., +5`.
+## Limitations
 
-Action signals:
-- Original JSONL sample: `mouse.dx * 0.15`
-- Parquet episodes: action dimension 1
-
-GUI filtering:
-- JSONL: `isGuiOpen OR isGuiInventory`
-- Parquet: `observation.state[5] > 0.5`
-
-Strong-turn threshold:
-- Original threshold: 51.1 raw mouse units
-- Scaled threshold: `51.1 * 0.15 = 7.665`
-- Selection condition: absolute action strictly greater than 7.665
-- No per-clip threshold tuning was performed.
-
-Pearson correlation uses the selected GUI-closed strong-turn pairs.
-Same-sign percentage excludes pairs where either value is exactly zero.
-The count in parentheses is the number of nonzero pairs used for that percentage.
-
-## 4. Sign convention
-
-Positive image shift means visible scene content moved right in image coordinates.
-
-- Farneback measures feature movement from previous frame to current frame.
-- Phase correlation reports the translation from the previous ROI to the current ROI.
-- A rightward camera rotation normally causes the visible scene to move left.
-
-The reported correlations are between the action signal and image shift.
-A negative correlation therefore indicates an inverse relationship.
-
-## 5. Results: original sample
-
-| Lag | Farneback r | Same-sign % (n) | Phase r | Same-sign % (n) | Selected steps |
-|---:|---:|---:|---:|---:|---:|
-| -5 | -0.1633 | 43.5294 (255) | -0.0657 | 41.5686 (255) | 255 |
-| -4 | -0.2114 | 43.5294 (255) | -0.0979 | 43.9216 (255) | 255 |
-| -3 | -0.2879 | 40.3922 (255) | -0.1875 | 40.0000 (255) | 255 |
-| -2 | -0.3822 | 30.9804 (255) | -0.2956 | 36.0784 (255) | 255 |
-| -1 | -0.2879 | 27.8431 (255) | -0.3740 | 34.5098 (255) | 255 |
-| 0 | -0.2833 | 31.3725 (255) | -0.4286 | 33.7255 (255) | 255 |
-| 1 | -0.2503 | 30.9804 (255) | -0.3765 | 33.7255 (255) | 255 |
-| 2 | -0.2709 | 35.6863 (255) | -0.3285 | 37.6471 (255) | 255 |
-| 3 | -0.2688 | 36.0784 (255) | -0.3382 | 43.1373 (255) | 255 |
-| 4 | -0.2558 | 38.8235 (255) | -0.2923 | 43.5294 (255) | 255 |
-| 5 | -0.1868 | 42.3529 (255) | -0.2498 | 46.2745 (255) | 255 |
-
-Peak absolute correlation:
-- Farneback: lag -2
-- Phase correlation: lag 0
-
-## 6. Results: episode 000000
-
-| Lag | Farneback r | Same-sign % (n) | Phase r | Same-sign % (n) | Selected steps |
-|---:|---:|---:|---:|---:|---:|
-| -5 | -0.0564 | 49.6951 (328) | -0.0210 | 52.2796 (329) | 329 |
-| -4 | -0.0598 | 51.2195 (328) | -0.0259 | 48.0243 (329) | 329 |
-| -3 | -0.0871 | 46.5046 (329) | -0.0822 | 47.4164 (329) | 329 |
-| -2 | -0.1825 | 35.5623 (329) | -0.1170 | 43.7690 (329) | 329 |
-| -1 | -0.2018 | 32.4242 (330) | -0.1679 | 43.9394 (330) | 330 |
-| 0 | -0.0816 | 37.5758 (330) | -0.1377 | 46.3636 (330) | 330 |
-| 1 | -0.1896 | 31.6109 (329) | -0.0685 | 45.7576 (330) | 330 |
-| 2 | -0.2116 | 37.2727 (330) | -0.0718 | 46.3636 (330) | 330 |
-| 3 | -0.2106 | 40.3030 (330) | -0.0978 | 45.4545 (330) | 330 |
-| 4 | -0.1187 | 48.6322 (329) | -0.0473 | 51.6717 (329) | 329 |
-| 5 | -0.1034 | 46.9512 (328) | -0.0359 | 53.3537 (328) | 328 |
-
-Peak absolute correlation:
-- Farneback: lag +2
-- Phase correlation: lag -1
-
-## 7. Results: episode 000001
-
-| Lag | Farneback r | Same-sign % (n) | Phase r | Same-sign % (n) | Selected steps |
-|---:|---:|---:|---:|---:|---:|
-| -5 | -0.0460 | 45.8967 (329) | 0.0239 | 54.4643 (336) | 336 |
-| -4 | -0.0893 | 43.4650 (329) | -0.0360 | 53.8690 (336) | 336 |
-| -3 | -0.1561 | 41.2121 (330) | -0.0994 | 51.1905 (336) | 336 |
-| -2 | -0.2037 | 35.3474 (331) | -0.1256 | 46.4286 (336) | 336 |
-| -1 | -0.2271 | 30.0000 (330) | -0.2623 | 41.0714 (336) | 336 |
-| 0 | -0.2455 | 27.5449 (334) | -0.2188 | 44.3452 (336) | 336 |
-| 1 | -0.2463 | 28.5285 (333) | -0.2791 | 40.4762 (336) | 336 |
-| 2 | -0.2047 | 31.8318 (333) | -0.2106 | 41.3690 (336) | 336 |
-| 3 | -0.1250 | 37.1257 (334) | -0.1046 | 43.1548 (336) | 336 |
-| 4 | -0.0296 | 42.6426 (333) | -0.0595 | 44.6429 (336) | 336 |
-| 5 | 0.0023 | 44.3114 (334) | -0.0374 | 45.2381 (336) | 336 |
-
-Peak absolute correlation:
-- Farneback: lag +1
-- Phase correlation: lag +1
-
-## 8. Peak-lag comparison
-
-| Clip | Farneback peak lag | Phase peak lag |
-|---|---:|---:|
-| Original sample | -2 | 0 |
-| Episode 000000 | +2 | -1 |
-| Episode 000001 | +1 | +1 |
-
-Neither method has the same peak lag across all three clips.
-
-## 9. Interpretation and verdict
-
-The measurements show predominantly negative action/image-shift correlations,
-which are physically compatible with camera rotation causing the visible
-scene to move in the opposite direction.
-
-However:
-- Correlation magnitudes are weak to moderate and vary by clip and method.
-- Peak lags disagree across clips.
-- Lag-zero same-sign percentages are below 50% in all three clips.
-- The two image estimators do not produce a consistent peak-lag result.
-
-**Verdict: visual/action temporal alignment is not validated by this check.**
-This is an inconclusive/failed validation result, not evidence that the
-dataset is unusable. Do not tune the threshold, ROI, or lag range to force
-a pass. Further investigation would require a separately scoped experiment.
-
-## 10. Unverified assumptions and limitations
-
-1. Parquet metadata labels action dimensions generically as
-   `action_0` through `action_21`. Dimension 1 is treated as yaw based on
-   prior empirical correlation with yaw change; its semantic name is not
-   explicitly declared in the metadata.
-2. The state GUI field is used as supplied. The state validity mask is not
-   used to independently verify every GUI-state value.
-3. The central ROI reduces HUD influence but cannot remove all overlays,
-   particles, animated entities, or moving objects.
-4. Optical flow and phase correlation measure apparent image translation.
-   Depth, camera rotation, motion blur, and scene dynamics can affect them.
-5. Correlation and sign agreement are diagnostics, not causal proof.
-6. The original sample and Parquet episodes use different source formats
-   and action representations; the sample scaling is based on the existing
-   `0.15` mouse-to-yaw conversion.
-
-No parameter tuning or repeated analysis pass was performed.
+- Action dimension 1 is treated as yaw based on prior empirical confirmation; the Parquet metadata does not provide a semantic name.
+- The central ROI reduces HUD influence but cannot eliminate all overlays, particles, entities, or scene motion.
+- Optical flow and phase correlation measure apparent image translation and can be affected by depth, camera rotation, motion blur, and moving objects.
+- Correlation and sign percentages do not isolate camera motion causally.
+- No video analysis was rerun to produce this report; the CSV records the previously captured diagnostic output.

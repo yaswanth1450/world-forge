@@ -14,3 +14,6 @@ outputs/dit/
 
 # Temporary DiT smoke-test outputs
 outputs/dit-smoke/
+
+# All local DiT training experiments, metrics and checkpoints
+outputs/dit-*/

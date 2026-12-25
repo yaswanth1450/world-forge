@@ -14,7 +14,16 @@ preprocessing:
   resolution: null
   context_length: null
   target_fps: 20
-  turn_threshold: null
+
+flow:
+  downscale: 0.5
+  pyr_scale: 0.5
+  levels: 3
+  winsize: 15
+  iterations: 3
+  poly_n: 5
+  poly_sigma: 1.2
+  flags: 0
 
 vae:
   model_id: null
